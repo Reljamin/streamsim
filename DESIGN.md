@@ -17,9 +17,10 @@ StreamSim is a Netflix-like video-streaming simulation. Viewers browse and searc
 | **Pub-sub broker** | Topics `new-releases`, `plays`, `recs.<user>`. Pushes each published message to all of the topic's subscribers. | `broker.py` |
 | **Recommendation service** | Subscribes to `plays` and `new-releases`; publishes personalized suggestions to `recs.<user>` | `recommender.py` |
 | **Peer tracker** | Tracks which peers hold which chunks, so clients can fetch from peers | `tracker.py` |
-| **Coordination** | Bully leader election among metadata replicas; the leader is the single writer for the shared catalog | inside `metadata.py` |
+| **Coordination** | Bully leader election among metadata replicas; the leader is the single writer for the shared catalog and the lock coordinator for distributed mutual exclusion (Milestone 4) | inside `metadata.py` |
+| **Edge workers** (Milestone 4) | Record plays into the shared Trending ledger; each update is a critical section protected by the leader's lock | `worker.py`, `ledger.py` |
 
-Communication uses **TCP sockets** with newline-delimited JSON messages (`type`, `req_id`, `sender`, `payload`).
+Communication uses **TCP sockets** with newline-delimited JSON messages (`type`, `req_id`, `sender`, `lamport`, `payload`). Since Milestone 4, `lamport` is the sender's Lamport clock when it sent the message.
 
 ## 3. Clients, Servers, Peers, Shared Resources
 
@@ -37,6 +38,7 @@ Communication uses **TCP sockets** with newline-delimited JSON messages (`type`,
   - The metadata catalog, shared by every service. Writes are coordinated through the leader.
   - Storage capacity and upload bandwidth, including bandwidth contributed by peers.
   - Pub-sub topics.
+  - The Trending Now ledger (`data/shared/trending.json`, Milestone 4), updated by several edge workers. Writers must hold the distributed lock.
 
 ## 4. System Model
 
@@ -54,6 +56,7 @@ This mix keeps control-plane logic simple, while the data plane (the actual vide
   - The gateway sends heartbeats every 3 s and **suspects** a node that doesn't answer within 1 s.
   - Metadata followers ping the leader every 1.5 s. During an election, a replica waits 3 s for a `COORDINATOR` before starting over.
 - The failure detector is **unreliable**: a slow node can be falsely suspected. The system recovers when that node responds again (a falsely suspected leader simply wins the next election).
+- There is still no global clock: event order comes from **Lamport logical clocks** (Milestone 4). Lock leases (4 s) rely on the same "usually bounded" delay assumption.
 
 ### 4.3 Node-failure assumptions: *Crash-recovery, non-Byzantine servers*
 - Servers fail by **crashing**. They may restart and recover state from disk (chunks on disk, each replica's `catalog.json`). A restarted metadata replica catches up by copying the catalog from the most up-to-date replica.
@@ -164,16 +167,20 @@ flowchart TB
 | Leader election | Bully algorithm in `metadata.py` |
 | Coordinated access to shared metadata | Only the leader accepts writes; it orders them with sequence numbers |
 | Replication + fault tolerance | Chunk R=2, client failover, re-replication, metadata replication, write retry with backoff |
-| Message logging with timestamps | Every SEND/RECV/FAIL/MCAST goes to stdout and `logs/<process>.log` as `HH:MM:SS.mmm` |
+| Message logging with timestamps | Every SEND/RECV/FAIL/MCAST goes to stdout and `logs/<process>.log` as `HH:MM:SS.mmm`, plus the Lamport time `L=<n>` of the event |
+| Logical clocks (M4) | `LamportClock` in `common.py`, one per process; every request, reply and `NOTIFY` carries `lamport` |
+| Distributed mutual exclusion (M4) | Centralized algorithm, coordinator = elected leader (`LOCK_REQUEST` / `LOCK_RELEASE` in `metadata.py`, `worker.py`); Lamport-ordered queue, leases, fencing tokens `[term, n]` |
+| Shared resource needing coordination (M4) | Trending ledger `data/shared/trending.json` (`ledger.py`); proof via `verify_mutex.py` |
+| Event ordering (M4) | Total order (Lamport time, process) over every log: `event_order.py`; `--check` verifies receive L > send L |
 
 ### Message types
 | Service | Types |
 |---|---|
-| Gateway | `HEALTH`, `BROWSE`, `SEARCH`, `PLAY` |
-| Metadata replica | `HEALTH`, `LIST`, `SEARCH`, `GET_MANIFEST`, `ADD_TITLE`\*, `SET_CHUNKS`\*, `REPLICATE`, `ELECTION`, `COORDINATOR`, `STATE`, `SYNC` (\* leader only) |
+| Gateway | `HEALTH`, `BROWSE`, `SEARCH`, `PLAY`, `TRENDING` |
+| Metadata replica | `HEALTH`, `LIST`, `SEARCH`, `GET_MANIFEST`, `ADD_TITLE`\*, `SET_CHUNKS`\*, `REPLICATE`, `ELECTION`, `COORDINATOR`, `STATE`, `SYNC`, `LOCK_REQUEST`\*, `LOCK_RELEASE`\*, `LOCK_STATUS` (\* leader only) |
 | Chunk node / seeding peer | `HEALTH`, `PUT_CHUNK`, `GET_CHUNK` |
 | Broker | `HEALTH`, `SUBSCRIBE` (connection stays open for `NOTIFY` pushes), `PUBLISH` |
-| Tracker | `HEALTH`, `ANNOUNCE`, `LEAVE`, `LOOKUP` |
+| Tracker | `HEALTH`, `ANNOUNCE`, `LEAVE`, `LOOKUP`, `PEERS` |
 
 ### Playback flow
 1. The client sends `PLAY v001` (with its user name) to the gateway.
@@ -195,9 +202,19 @@ flowchart TB
 2. Any higher replica that replies "ok" takes over the election. The starter then waits for a `COORDINATOR`.
 3. A replica with no live higher replica wins. It asks the group for their `STATE` (sequence numbers), copies the catalog from the most up-to-date one if it is behind, and then multicasts `COORDINATOR`.
 4. A restarted higher replica bullies its way back to leader the same way.
+5. Every change of leader gets a higher **term** (max term seen + 1, saved in `catalog.json`). The winner also becomes the **lock coordinator**; a new coordinator waits one lease (4 s) before its first grant.
+
+### Mutual exclusion (Milestone 4)
+1. A worker ticks its Lamport clock (`WANT`); that timestamp is its request timestamp.
+2. It sends `LOCK_REQUEST{req_ts}` to the leader, which queues it by `(req_ts, node)` and replies when it is granted: fencing token `[term, n]`, 4 s lease.
+3. The worker reads, updates and writes the Trending ledger, then sends `LOCK_RELEASE{token}`.
+4. If the coordinator crashes, waiting workers re-send to the new leader with the **same** `req_ts`. A crashed holder's lock is reclaimed when its lease expires.
 
 ### Known limitations
 - There is no majority quorum, so a network partition could produce two leaders.
 - A write is acknowledged once it is replicated to the *reachable* followers.
 - The gateway, broker, and tracker are single instances.
 - Viewing history in the recommender is kept in memory only.
+- Lock state is not replicated: a new lock coordinator rebuilds its queue from re-sent requests and waits one lease before granting.
+- Leases assume bounded delays; fencing is checked by the writer, not enforced by the storage itself.
+- Lamport clocks give a total order but cannot detect concurrent events (vector clocks could).

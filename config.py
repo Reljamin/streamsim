@@ -36,3 +36,9 @@ PEER_TTL = 30.0            # tracker forgets a peer that hasn't re-announced in 
 PEER_CACHE_SIZE = 16       # max chunks a viewer keeps in memory to share with other peers
 
 BACKLOG_SIZE = 20          # broker keeps this many recent messages per topic
+
+# Milestone 4: distributed mutual exclusion (the elected metadata leader is the lock coordinator)
+LOCK_LEASE = 4.0           # a granted lock expires after this many seconds if the holder never releases it
+LOCK_WAIT = 15.0           # coordinator holds a LOCK_REQUEST open this long, then tells the worker to retry
+LOCK_SAFETY_MARGIN = 1.0   # a holder stops writing this many seconds before its lease runs out
+SHARED_RESOURCE = "trending"  # name of the shared ledger the edge workers update (data/shared/trending.json)

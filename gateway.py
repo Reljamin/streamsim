@@ -3,7 +3,9 @@
 # - For play, gets the manifest and sorts each chunk's nodes so live ones come first
 # - Pings chunk nodes in the background to know which are up
 
-# Handles: BROWSE, SEARCH, PLAY
+# - TRENDING (Milestone 4): read-only view of the shared Trending ledger the edge workers update
+
+# Handles: BROWSE, SEARCH, PLAY, TRENDING
 
 
 import base64
@@ -11,6 +13,7 @@ import hashlib
 import threading
 import time
 
+import ledger
 from common import call_metadata, make_server, new_id, send_request
 from config import (BROKER, CHUNK_NODES, GATEWAY, HEARTBEAT_INTERVAL, METADATA_REPLICAS,
                     REREPLICATE_AFTER)
@@ -152,6 +155,19 @@ def route(mtype, p, req_id):
             threading.Thread(target=publish_play, args=(log, p["user"], video, req_id),
                              daemon=True).start()
         return "ok", video
+
+    # Reading the shared ledger needs no lock: writers replace the file atomically (temp + rename),
+    # so a reader always sees one complete version. Only writers go through mutual exclusion.
+    if mtype == "TRENDING":
+        snap = ledger.read()
+        names = {}
+        resp = call_metadata(log, NAME, "LIST", {}, req_id, down=meta_down())
+        if resp and resp["status"] == "ok":
+            names = {t["video_id"]: t["title"] for t in resp["data"]["titles"]}
+        top = sorted(snap["plays"].items(), key=lambda kv: (-kv[1], kv[0]))[:int(p.get("n", 5))]
+        return "ok", {"version": snap["version"], "total_plays": snap["total_plays"],
+                      "fence": snap["fence"],
+                      "top": [{"video_id": v, "title": names.get(v, v), "plays": c} for v, c in top]}
 
     return "error", {"error": f"unknown type {mtype}"}
 

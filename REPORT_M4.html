@@ -1,0 +1,742 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>StreamSim Milestone 4: Logical Clocks, Leader Election, Mutual Exclusion</title>
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <script>
+    mermaid.initialize({ startOnLoad: true, theme: 'neutral' });
+  </script>
+  <style>
+    @page {
+      size: letter;
+      margin: 18mm 16mm;
+    }
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      font-size: 10.5pt;
+      line-height: 1.55;
+      color: #1a202c;
+      background: #ffffff;
+      max-width: 860px;
+      margin: 0 auto;
+      padding: 24px;
+    }
+    @media print {
+      body {
+        padding: 0;
+        max-width: 100%;
+        color: #000;
+      }
+      a {
+        text-decoration: none;
+        color: #000;
+      }
+      .no-print {
+        display: none !important;
+      }
+      h1, h2, h3 {
+        page-break-after: avoid;
+      }
+      pre, blockquote, table, figure {
+        page-break-inside: avoid;
+      }
+      .page-break {
+        page-break-before: always;
+      }
+    }
+    /* Action Bar (Only in browser) */
+    .action-bar {
+      background: #f7fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      padding: 12px 18px;
+      margin-bottom: 24px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .print-btn {
+      background: #2b6cb0;
+      color: white;
+      border: none;
+      border-radius: 6px;
+      padding: 8px 16px;
+      font-weight: 600;
+      cursor: pointer;
+      font-size: 13px;
+      transition: background 0.2s;
+    }
+    .print-btn:hover {
+      background: #2c5282;
+    }
+    /* Typography */
+    h1 {
+      font-size: 22pt;
+      font-weight: 800;
+      color: #1a365d;
+      margin-top: 0;
+      margin-bottom: 6px;
+      border-bottom: 2px solid #2b6cb0;
+      padding-bottom: 8px;
+    }
+    .subtitle {
+      font-size: 13pt;
+      font-weight: 600;
+      color: #4a5568;
+      margin-top: 0;
+      margin-bottom: 14px;
+    }
+    .meta-box {
+      background: #ebf8ff;
+      border-left: 4px solid #3182ce;
+      padding: 10px 14px;
+      margin-bottom: 24px;
+      font-size: 9.5pt;
+      border-radius: 0 6px 6px 0;
+    }
+    .meta-box p {
+      margin: 3px 0;
+    }
+    h2 {
+      font-size: 14pt;
+      font-weight: 700;
+      color: #2b6cb0;
+      margin-top: 24px;
+      margin-bottom: 10px;
+      border-bottom: 1px solid #e2e8f0;
+      padding-bottom: 5px;
+    }
+    h3 {
+      font-size: 11.5pt;
+      font-weight: 700;
+      color: #2d3748;
+      margin-top: 18px;
+      margin-bottom: 8px;
+    }
+    p, li {
+      margin-top: 0;
+      margin-bottom: 8px;
+    }
+    ul, ol {
+      padding-left: 22px;
+      margin-bottom: 12px;
+    }
+    /* Tables */
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 14px 0 20px 0;
+      font-size: 9pt;
+    }
+    th, td {
+      border: 1px solid #cbd5e0;
+      padding: 7px 10px;
+      text-align: left;
+      vertical-align: top;
+    }
+    th {
+      background-color: #f7fafc;
+      color: #2d3748;
+      font-weight: 700;
+    }
+    tr:nth-child(even) td {
+      background-color: #fafbfc;
+    }
+    /* Code blocks */
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+      font-size: 8.5pt;
+      background: #edf2f7;
+      padding: 2px 5px;
+      border-radius: 4px;
+      color: #805ad5;
+    }
+    pre {
+      background: #1a202c;
+      color: #f7fafc;
+      padding: 12px 14px;
+      border-radius: 6px;
+      overflow-x: auto;
+      font-size: 8pt;
+      line-height: 1.45;
+      margin: 12px 0 16px 0;
+      border: 1px solid #2d3748;
+    }
+    pre code {
+      background: transparent;
+      padding: 0;
+      color: inherit;
+      font-size: inherit;
+    }
+    pre.log-trace {
+      background: #0d1117;
+      color: #c9d1d9;
+      border: 1px solid #30363d;
+      font-size: 7.5pt;
+      line-height: 1.35;
+    }
+    .mermaid {
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 6px;
+      padding: 14px;
+      margin: 16px 0;
+      text-align: center;
+    }
+    .screenshot-placeholder {
+      border: 2px dashed #cbd5e0;
+      background: #f7fafc;
+      padding: 16px;
+      text-align: center;
+      color: #718096;
+      border-radius: 6px;
+      margin: 10px 0 16px 0;
+      font-size: 9pt;
+    }
+      pre code { white-space: pre; }
+    pre.log-trace { font-size: 7pt; }
+    pre.log-trace code { white-space: pre-wrap; word-break: break-all; }
+    td code, li code, p code { white-space: nowrap; }
+  </style>
+</head>
+<body>
+
+  <div class="action-bar no-print">
+    <div>
+      <strong>Print-Ready PDF Preview:</strong> Click button to export as a formatted PDF.
+    </div>
+    <button class="print-btn" onclick="window.print()">Print / Save as PDF</button>
+  </div>
+
+  <h1>StreamSim: A Distributed Video-Streaming System</h1>
+  <div class="subtitle">Milestone 4: Logical Clocks, Leader Election, Mutual Exclusion and Event Ordering</div>
+
+  <div class="meta-box">
+    <p><strong>Course:</strong> Distributed Systems &nbsp;|&nbsp; <strong>Milestone:</strong> 4 (Coordination)</p>
+    <p><strong>Team Members:</strong> Rey Sioson, Reuben Cherian, Jacob Sabraw, Viktor Silaiev, Ariel Winkler, Jayden Woodall, Killian Nguyen</p>
+  </div>
+
+<h2>1. Overview</h2>
+<p>Milestone 4 adds coordination to StreamSim. Every process now keeps a Lamport logical clock, every message carries a logical timestamp, and the elected metadata leader also acts as the lock coordinator for a shared resource that several processes update concurrently.</p>
+<table>
+<thead>
+<tr>
+<th>Requirement</th>
+<th>Where it is met</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Each node maintains a logical clock</td>
+<td><code>LamportClock</code> in <code>common.py</code>; one <code>CLOCK</code> per process (gateway, 3 metadata replicas, 3 chunk nodes, broker, tracker, recommender, ingest, clients, edge workers)</td>
+</tr>
+<tr>
+<td>Messages carry logical timestamps</td>
+<td>Every request, reply and broker <code>NOTIFY</code> push has a <code>"lamport"</code> field, stamped in <code>send_request()</code>, the server <code>_Handler</code>, <code>subscribe()</code> and <code>broker.deliver()</code></td>
+</tr>
+<tr>
+<td>Leader election</td>
+<td>Bully algorithm in <code>metadata.py</code>, now with persistent leadership <strong>terms</strong></td>
+</tr>
+<tr>
+<td>Mutual exclusion</td>
+<td>Centralized algorithm: the elected leader is the lock coordinator (<code>LOCK_REQUEST</code> / <code>LOCK_RELEASE</code> in <code>metadata.py</code>, client side in <code>worker.py</code>)</td>
+</tr>
+<tr>
+<td>Event ordering</td>
+<td>Lock queue ordered by Lamport request timestamp; total order <code>(L, process)</code> over all logs in <code>event_order.py</code></td>
+</tr>
+<tr>
+<td>Shared resource that requires coordination</td>
+<td>The <strong>Trending Now ledger</strong> <code>data/shared/trending.json</code> (<code>ledger.py</code>), updated by three edge workers</td>
+</tr>
+<tr>
+<td>Logs showing ordered events</td>
+<td>Every log line has an <code>L=</code> column; <code>python event_order.py</code> merges all logs into one Lamport-ordered timeline</td>
+</tr>
+<tr>
+<td>Failure test with the leader / coordinator</td>
+<td><code>python run_all.py --mutex</code> and <code>python milestone4_demo.py</code>: the coordinator is killed while workers hold and wait for the lock</td>
+</tr>
+</tbody>
+</table>
+<p>New files: <code>worker.py</code>, <code>ledger.py</code>, <code>event_order.py</code>, <code>verify_mutex.py</code>, <code>milestone4_demo.py</code>. Changed files: <code>common.py</code>, <code>metadata.py</code>, <code>broker.py</code>, <code>gateway.py</code>, <code>client.py</code>, <code>config.py</code>, <code>run_all.py</code>, <code>demo_marshalling.py</code>. Every earlier test (<code>run_all.py --all</code>, <code>milestone3_demo.py</code>) still passes.</p>
+<h2>2. Logical-Clock Design</h2>
+<h3>2.1 Choice: Lamport clocks</h3>
+<p>Every process keeps one <strong>Lamport clock</strong>, a single integer counter (<code>common.py</code>):</p>
+<pre><code class="language-python">class LamportClock:
+    def tick(self):              # local event or send
+        with self._lock:
+            self._value += 1
+            return self._value
+
+    def update(self, received):  # receive
+        with self._lock:
+            self._value = max(self._value, int(received)) + 1
+            return self._value
+
+CLOCK = LamportClock()           # one per process
+</code></pre>
+<p>Each StreamSim service is a multi-threaded socket server, so the counter is guarded by a lock: two handler threads can never produce the same timestamp inside one process.</p>
+<p>We chose Lamport clocks over vector clocks for three reasons:</p>
+<ol>
+<li><strong>The mutual-exclusion queue needs a total order.</strong> Lamport timestamps plus a tie-breaker (the process name) give every pair of events a definite order that all processes agree on. Vector clocks only give a partial order; concurrent requests would still need a tie-breaker.</li>
+<li><strong>Membership is dynamic.</strong> Edge workers, viewers and P2P peers come and go. A vector clock needs one entry per process, so its size and meaning change with membership. A Lamport timestamp is always one integer.</li>
+<li><strong>Small messages.</strong> One integer per message instead of N.</li>
+</ol>
+<p>The trade-off: if <code>a</code> happened before <code>b</code> then <code>L(a) &lt; L(b)</code>, but <code>L(a) &lt; L(b)</code> alone does not prove that <code>a</code> happened before <code>b</code>. Lamport clocks cannot detect concurrency. Section 3.4 shows this in a real log.</p>
+<h3>2.2 What carries a timestamp</h3>
+<table>
+<thead>
+<tr>
+<th>Carrier</th>
+<th>Field</th>
+<th>Stamped in</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Every request</td>
+<td><code>"lamport"</code> in <code>{"type", "req_id", "sender", "lamport", "payload"}</code></td>
+<td><code>send_request()</code>, <code>subscribe()</code></td>
+</tr>
+<tr>
+<td>Every reply</td>
+<td><code>"lamport"</code> in <code>{"req_id", "status", "lamport", "data"}</code></td>
+<td><code>_Handler.handle()</code></td>
+</tr>
+<tr>
+<td>Every pub-sub push</td>
+<td><code>"lamport"</code> in each <code>NOTIFY</code>, a fresh timestamp per subscriber</td>
+<td><code>broker.deliver()</code></td>
+</tr>
+<tr>
+<td>The shared ledger file</td>
+<td><code>"last_lamport"</code>: Lamport time of the last write</td>
+<td><code>worker.py</code></td>
+</tr>
+<tr>
+<td>Every log line</td>
+<td><code>L=&lt;n&gt;</code> column, the exact timestamp of the event the line records</td>
+<td><code>log_msg()</code>, <code>log_event()</code></td>
+</tr>
+</tbody>
+</table>
+<p>A real request and reply as they appear on the TCP socket (captured by <code>milestone4_demo.py</code>, Part 1):</p>
+<pre class="log-trace"><code>request on the wire: {&quot;type&quot;: &quot;SEARCH&quot;, &quot;req_id&quot;: &quot;m4demo01&quot;, &quot;sender&quot;: &quot;m4-demo&quot;, &quot;lamport&quot;: 86, &quot;payload&quot;: {&quot;query&quot;: &quot;sci-fi&quot;}}
+reply on the wire:   {&quot;req_id&quot;: &quot;m4demo01&quot;, &quot;status&quot;: &quot;ok&quot;, &quot;lamport&quot;: 242, &quot;data&quot;: {&quot;replica&quot;: &quot;meta1&quot;, ...}}
+</code></pre>
+<p>The ledger file counts as a communication channel too. When a worker reads <code>trending.json</code> it applies the receive rule to <code>last_lamport</code>, so a write is always timestamped after the write it read. This keeps the ledger's write history in Lamport order even across a coordinator crash, when there is no message chain through a single coordinator (Section 7.2).</p>
+<h2>3. How Timestamps Are Updated</h2>
+<h3>3.1 The three rules</h3>
+<table>
+<thead>
+<tr>
+<th>Event</th>
+<th>Rule</th>
+<th>Code</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Local event</strong> (election won, lock granted, critical section entered, ledger written)</td>
+<td><code>C = C + 1</code></td>
+<td><code>log_event()</code> ticks, then logs the event with its timestamp</td>
+</tr>
+<tr>
+<td><strong>Send</strong> (request, reply, <code>NOTIFY</code>)</td>
+<td><code>C = C + 1</code>, then attach <code>"lamport": C</code> to the message</td>
+<td><code>send_request()</code>, <code>_Handler</code> before writing the reply, <code>broker.deliver()</code></td>
+</tr>
+<tr>
+<td><strong>Receive</strong></td>
+<td><code>C = max(C, msg.lamport) + 1</code></td>
+<td><code>_Handler</code> on every incoming request, <code>send_request()</code> on every reply, <code>subscribe()</code> on every push</td>
+</tr>
+</tbody>
+</table>
+<p>Heartbeats (<code>HEALTH</code>) follow the same rules but are not logged, so timestamps in a log can jump by more than one between lines. A failed send (<code>FAIL xx</code>) and a failed reply write are local events and also tick.</p>
+<h3>3.2 Worked example from a real run</h3>
+<p>One <code>SEARCH</code> request traced across three processes (<code>python event_order.py --id m4demo01</code>):</p>
+<pre class="log-trace"><code>L=86    23:50:55.842 m4-demo      SEND -&gt; peer=gateway  id=m4demo01 {&quot;type&quot;: &quot;SEARCH&quot;, &quot;payload&quot;: {&quot;query&quot;: &quot;sci-fi&quot;}}
+L=87    23:50:55.843 gateway      RECV &lt;- peer=m4-demo  id=m4demo01 {&quot;type&quot;: &quot;SEARCH&quot;, &quot;payload&quot;: {&quot;query&quot;: &quot;sci-fi&quot;}}
+L=88    23:50:55.843 gateway      SEND -&gt; peer=meta1    id=m4demo01 {&quot;type&quot;: &quot;SEARCH&quot;, &quot;payload&quot;: {&quot;query&quot;: &quot;sci-fi&quot;}}
+L=239   23:50:55.843 meta1        RECV &lt;- peer=gateway  id=m4demo01 {&quot;type&quot;: &quot;SEARCH&quot;, &quot;payload&quot;: {&quot;query&quot;: &quot;sci-fi&quot;}}
+L=240   23:50:55.843 meta1        SEND -&gt; peer=gateway  id=m4demo01 {&quot;status&quot;: &quot;ok&quot;, &quot;data&quot;: {&quot;replica&quot;: &quot;meta1&quot;, ...}}
+L=241   23:50:55.844 gateway      RECV &lt;- peer=meta1    id=m4demo01 {&quot;status&quot;: &quot;ok&quot;, &quot;data&quot;: {&quot;replica&quot;: &quot;meta1&quot;, ...}}
+L=242   23:50:55.844 gateway      SEND -&gt; peer=m4-demo  id=m4demo01 {&quot;status&quot;: &quot;ok&quot;, &quot;data&quot;: {&quot;replica&quot;: &quot;meta1&quot;, ...}}
+L=243   23:50:55.844 m4-demo      RECV &lt;- peer=gateway  id=m4demo01 {&quot;status&quot;: &quot;ok&quot;, &quot;data&quot;: {&quot;replica&quot;: &quot;meta1&quot;, ...}}
+</code></pre>
+<p>Step by step:</p>
+<ol>
+<li>The demo client's clock was 85. Sending ticks it to <strong>86</strong>, and the request carries <code>"lamport": 86</code>.</li>
+<li>The gateway's clock was lower, so receiving gives <code>max(C, 86) + 1 = 87</code>. Forwarding to meta1 is a send: <strong>88</strong>.</li>
+<li>meta1's clock was already <strong>238</strong> from election and replication traffic. Receiving gives <code>max(238, 88) + 1 = 239</code>. Its reply is a send: <strong>240</strong>.</li>
+<li>The gateway receives <code>"lamport": 240</code> and jumps to <code>max(88, 240) + 1 = 241</code>, then replies at <strong>242</strong>.</li>
+<li>The client receives 242 and moves to <code>max(86, 242) + 1 = 243</code>.</li>
+</ol>
+<p>Every receive is larger than its matching send, even though the processes started with very different clock values.</p>
+<h3>3.3 Total order across processes</h3>
+<p><code>event_order.py</code> sorts every line of every log by <strong>(Lamport time, process name)</strong>. Events that are causally related appear in causal order; events with the same <code>L</code> in different processes are concurrent, and the process name is an agreed tie-breaker. The lock coordinator uses the same idea for its queue: <code>(request timestamp, node name)</code>.</p>
+<h3>3.4 Lamport order is not wall-clock order</h3>
+<p>Two lines from the failure test (Section 8), in Lamport order:</p>
+<pre class="log-trace"><code>L=384   23:51:05.906 edge1        WANT    lock on trending (this L = my request timestamp)
+L=384   23:51:05.808 edge2        RETRY   no lock coordinator reachable; keeping request L=373
+</code></pre>
+<p>Both events have <code>L=384</code>, and edge2's event happened about 100 ms <em>earlier</em> in real time. Neither caused the other, so they are concurrent; the total order places edge1 first only because of the name tie-breaker. This is the expected limitation of Lamport clocks (Section 2.1).</p>
+<h2>4. Leader-Election Algorithm: Bully with Terms</h2>
+<p>The metadata replicas <code>meta1 &lt; meta2 &lt; meta3</code> (priority order from <code>config.py</code>) elect a leader with the <strong>Bully algorithm</strong>, carried over from Milestone 2 and extended in this milestone:</p>
+<ol>
+<li>A replica that starts up, or whose leader stops answering its 1.5 s heartbeat, sends <code>ELECTION</code> to every <strong>higher</strong> replica (multicast, 1 s timeout).</li>
+<li>Any higher replica that answers <code>ok</code> takes over the election; the starter waits up to 3 s for a <code>COORDINATOR</code>.</li>
+<li>A replica that hears from no higher replica <strong>wins</strong>. It asks every replica for its <code>STATE</code> (sequence number and <strong>term</strong>), copies the catalog from the most up-to-date replica if it is behind, picks <code>term = highest term seen + 1</code>, saves the term to <code>catalog.json</code>, and multicasts <code>COORDINATOR {leader, seq, term}</code>.</li>
+<li>A restarted higher replica bullies its way back to leader the same way, with a new term.</li>
+</ol>
+<p><strong>New in Milestone 4:</strong></p>
+<ul>
+<li><strong>Terms.</strong> Every real change of leader gets a strictly higher term (1, 2, 3, ...), saved on disk so terms never go backwards after a crash. If the current leader simply re-wins (a lower replica started an election while it was alive), the term stays the same. Terms appear in <code>HEALTH</code>, <code>STATE</code> and <code>COORDINATOR</code>, and they are the first half of every fencing token (Section 5.4).</li>
+<li><strong>The leader is the lock coordinator.</strong> Winning an election starts coordination; receiving a <code>COORDINATOR</code> from a higher replica stops it, and any requests queued at the old coordinator are answered <code>not leader</code> so the workers move to the new one.</li>
+<li><strong>Election events are timestamped local events</strong> (<code>ELECT</code>, <code>LEADER</code>, <code>MUTEX</code>, <code>NODE</code> lines).</li>
+</ul>
+<p>Startup election from the recorded run, in Lamport order:</p>
+<pre class="log-trace"><code>L=4     23:50:53.962 meta1        ELECT   starting election (startup); asking higher replicas ['meta2', 'meta3']
+L=9     23:50:53.966 meta2        ELECT   starting election (ELECTION from meta1); asking higher replicas ['meta3']
+L=13    23:50:53.966 meta3        ELECT   starting election (ELECTION from meta1); asking higher replicas []
+L=28    23:50:53.973 meta3        LEADER  meta3 is now the leader (term 1, seq=0)
+L=29    23:50:53.973 meta3        MUTEX   now lock coordinator (term 1)
+L=33    23:50:53.974 meta1        LEADER  meta3 is the leader (term 1, was None)
+L=34    23:50:53.974 meta2        LEADER  meta3 is the leader (term 1, was None)
+L=39    23:50:53.977 meta3        ELECT   starting election (startup); asking higher replicas []
+L=47    23:50:53.979 meta3        LEADER  meta3 is now the leader (term 1, seq=0)
+L=48    23:50:53.979 meta3        MUTEX   still lock coordinator (term 1); queue and holder kept
+</code></pre>
+<p>meta1 starts an election; meta2 and meta3 answer <code>ok</code> and run their own. meta3 has no higher replica, so it wins term 1 and becomes the lock coordinator. When meta3's own startup election runs a moment later, it re-wins without a leadership change, so the term stays 1 and the lock state is kept.</p>
+<div class="page-break"></div>
+
+<h2>5. Mutual-Exclusion Algorithm: Centralized, Coordinated by the Elected Leader</h2>
+<h3>5.1 Why centralized</h3>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>Centralized (chosen)</th>
+<th>Ricart-Agrawala</th>
+<th>Token ring</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Messages per critical section</td>
+<td>3 (request, grant, release)</td>
+<td>2(N - 1)</td>
+<td>1 to unbounded (the token keeps circulating even when nobody needs it)</td>
+</tr>
+<tr>
+<td>Needs to know all participants</td>
+<td>No, only the leader</td>
+<td>Yes, every process</td>
+<td>Yes, the ring</td>
+</tr>
+<tr>
+<td>One participant crashes</td>
+<td>Its lease expires, others continue</td>
+<td>Everyone blocks waiting for its reply</td>
+<td>The token is lost and must be regenerated</td>
+</tr>
+<tr>
+<td>Coordinator crashes</td>
+<td>Handled by the existing Bully election</td>
+<td>No coordinator</td>
+<td>No coordinator</td>
+</tr>
+</tbody>
+</table>
+<p>StreamSim already elects a leader that serializes catalog writes, so making that leader the lock coordinator reuses an existing, tested failover path. Edge workers can join and leave without anyone else knowing about them, which Ricart-Agrawala and token ring would not allow. The weakness of the centralized algorithm (the coordinator is a single point of failure) is covered by election plus the lease and grace-period rules below.</p>
+<h3>5.2 Protocol</h3>
+<table>
+<thead>
+<tr>
+<th>Message</th>
+<th>Sent by</th>
+<th>Payload</th>
+<th>Reply</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>LOCK_REQUEST</code></td>
+<td>worker -&gt; leader</td>
+<td><code>resource</code>, <code>node</code>, <code>req_ts</code></td>
+<td>Held open until granted: <code>{granted: true, token, lease, coordinator}</code>. After 15 s: <code>{granted: false, retry: true}</code>. Non-leader: <code>not leader</code> + leader hint</td>
+</tr>
+<tr>
+<td><code>LOCK_RELEASE</code></td>
+<td>worker -&gt; leader</td>
+<td><code>resource</code>, <code>node</code>, <code>token</code></td>
+<td><code>{released: true}</code>, or <code>released: false</code> if this coordinator never issued that token</td>
+</tr>
+<tr>
+<td><code>LOCK_STATUS</code></td>
+<td>anyone -&gt; leader</td>
+<td>none</td>
+<td>holder, token, lease left, queue, term</td>
+</tr>
+</tbody>
+</table>
+<p>One update by an edge worker (<code>worker.py</code>):</p>
+<ol>
+<li><strong>WANT.</strong> Tick the clock. This event's timestamp is the <strong>request timestamp</strong> <code>req_ts</code>.</li>
+<li><strong>REQUEST.</strong> Send <code>LOCK_REQUEST{req_ts}</code> to the leader (found with the same <code>call_metadata(write=True)</code> routing that catalog writes use, which follows <code>not leader</code> hints).</li>
+<li><strong>QUEUE / GRANT.</strong> The coordinator puts the request in a priority queue keyed by <code>(req_ts, node)</code>. When the lock is free, the grace period is over and this request is at the head, it grants the lock with a fencing token <code>[term, n]</code> and a <strong>4 s lease</strong>, and replies.</li>
+<li><strong>Critical section.</strong> Read <code>trending.json</code>, add one play, write it back (Section 6).</li>
+<li><strong>RELEASE.</strong> Send <code>LOCK_RELEASE{token}</code>. The coordinator frees the lock and wakes the next request in Lamport order.</li>
+</ol>
+<div class="mermaid">
+sequenceDiagram
+    participant A as edge worker A
+    participant B as edge worker B
+    participant C as leader (lock coordinator)
+    participant L as trending.json
+    A->>C: LOCK_REQUEST req_ts=a
+    C-->>A: GRANT token=[term, n] lease=4s
+    B->>C: LOCK_REQUEST req_ts=b
+    Note over C: B waits, queue sorted by (req_ts, name)
+    A->>L: read, add 1, write with fence=[term, n]
+    A->>C: LOCK_RELEASE token=[term, n]
+    C-->>B: GRANT token=[term, n+1] lease=4s
+    B->>L: read, add 1, write with fence=[term, n+1]
+    B->>C: LOCK_RELEASE token=[term, n+1]
+</div>
+<h3>5.3 Ordering and fairness</h3>
+<p>Waiting requests are granted in <strong>Lamport order of their request timestamps</strong>, not in network-arrival order. This gives a fairness guarantee: once edge2's request has reached the coordinator, the coordinator's clock is past <code>req_ts(edge2)</code>. Every grant, release and reply after that carries a larger timestamp, so any worker that hears from the coordinator afterwards makes its <em>next</em> request with a larger timestamp. A request can be overtaken only by requests that were already causally "in flight" before it, so no worker starves.</p>
+<h3>5.4 Safety when processes fail</h3>
+<table>
+<thead>
+<tr>
+<th>Failure</th>
+<th>What protects the shared resource</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Lock holder crashes</strong> inside the critical section</td>
+<td>The <strong>lease</strong>: the coordinator takes the lock back 4 s after granting it (<code>LEASE</code> log line)</td>
+</tr>
+<tr>
+<td><strong>Coordinator crashes</strong> while a worker holds the lock</td>
+<td>The <strong>grace period</strong>: a <em>new</em> coordinator grants nothing for one lease (4 s) after taking over, so any lease from the old coordinator has run out first. The very first coordinator (term 1) skips the grace because no earlier coordinator ever existed</td>
+</tr>
+<tr>
+<td><strong>Coordinator crashes</strong> while workers are waiting</td>
+<td>Their blocked <code>LOCK_REQUEST</code> connection closes. They ask the newly elected leader <strong>with the same <code>req_ts</code></strong>, so the new coordinator rebuilds the queue in the original Lamport order</td>
+</tr>
+<tr>
+<td><strong>Slow holder</strong> (paused past its lease)</td>
+<td>The holder checks its lease before writing and stops <code>LOCK_SAFETY_MARGIN</code> (1 s) early. <strong>Fencing:</strong> every locked write stores its token <code>[term, n]</code> in the ledger; a holder whose token is lower than the ledger's, or whose snapshot is out of date, aborts instead of writing</td>
+</tr>
+<tr>
+<td><strong>Stale release</strong> after failover</td>
+<td>The new coordinator ignores a release for a token it never issued</td>
+</tr>
+</tbody>
+</table>
+<p>Settings in <code>config.py</code>: <code>LOCK_LEASE = 4.0</code>, <code>LOCK_WAIT = 15.0</code>, <code>LOCK_SAFETY_MARGIN = 1.0</code>, <code>SHARED_RESOURCE = "trending"</code>.</p>
+<h2>6. The Shared Resource: the Trending Now Ledger</h2>
+<p><code>data/shared/trending.json</code> holds the play counts behind StreamSim's "Trending Now" row. Viewers read it through the gateway (<code>python client.py trending</code>). Three <strong>edge workers</strong> (<code>worker.py --name edge1/2/3</code>) each represent an edge server recording the plays it served:</p>
+<pre><code class="language-json">{
+ &quot;version&quot;: 22,
+ &quot;total_plays&quot;: 22,
+ &quot;plays&quot;: {&quot;v004&quot;: 7, &quot;v003&quot;: 5, &quot;v001&quot;: 6, &quot;v002&quot;: 4},
+ &quot;fence&quot;: [3, 4],
+ &quot;last_lamport&quot;: 739,
+ &quot;history&quot;: [{&quot;worker&quot;: &quot;edge2&quot;, &quot;title&quot;: &quot;v001&quot;, &quot;L&quot;: 739, &quot;token&quot;: [3, 4], &quot;total&quot;: 22, &quot;version&quot;: 22}]
+}
+</code></pre>
+<p>(The ledger at the end of the recorded run. <code>history</code> is shortened here; the file keeps the newest 200 writes.)</p>
+<p><strong>Why it needs coordination.</strong> An update is a read-modify-write: read the file, add one play, write the whole file back. The file has no locking of its own, like a file on a shared network drive or an object in a storage bucket. If two workers overlap, both read the same counts and the second write silently erases the first update (a <strong>lost update</strong>). Each worker spends 0.4 s between reading and writing (recomputing the ranking), so overlaps are easy to see.</p>
+<p><strong>Readers do not need the lock.</strong> Writers write a temp file and rename it over the ledger, which is atomic, so a reader always sees one complete version. Only writers go through mutual exclusion.</p>
+<p><strong>Proof of exclusion.</strong> Every worker also appends <code>ENTER</code>, <code>COMMIT</code>, <code>ABORT</code> and <code>EXIT</code> records to <code>data/shared/trending.audit</code> with <code>O_APPEND</code>, so the operating system writes them in one real-time order. <code>verify_mutex.py</code> replays that trail: if a worker ENTERs while another is inside, that is an overlap. It also compares the number of committed updates with the ledger total.</p>
+<h3>6.1 The race without mutual exclusion</h3>
+<p>Same three workers, five updates each, run with <code>--no-lock</code> (<code>milestone4_demo.py</code>, Part 3):</p>
+<pre class="log-trace"><code>  [edge2] !! CONFLICT: edge1, edge3 also inside the critical section
+  [edge1] L=4    WRITE v003 total 0-&gt;1  (no lock)
+  [edge3] L=5    WRITE v001 total 0-&gt;1  (no lock)
+  [edge2] L=5    WRITE v004 total 0-&gt;1  (no lock)
+  [edge3] !! CONFLICT: edge2 also inside the critical section
+  [edge1] !! CONFLICT: edge2, edge3 also inside the critical section
+  [edge2] L=9    WRITE v001 total 1-&gt;2  (no lock)
+  [edge3] L=10   WRITE v002 total 1-&gt;2  (no lock)
+  [edge1] L=9    WRITE v004 total 1-&gt;2  (no lock)
+  ...
+  python verify_mutex.py
+  workers:                       edge1, edge2, edge3
+  updates committed (audit):     15   aborted: 0
+  ledger total_plays:            5   -&gt; lost updates: 10
+  overlapping critical sections: 10
+     edge3 entered while edge1 inside
+     edge2 entered while edge1, edge3 inside
+     edge3 entered while edge2 inside
+     edge1 entered while edge2, edge3 inside
+     edge3 entered while edge2 inside
+  RESULT: FAIL: conflicting updates happened
+</code></pre>
+<p>All three workers wrote <code>total 0-&gt;1</code>, then all three wrote <code>total 1-&gt;2</code>: each one overwrote the others. 15 plays were recorded but only 5 survived. Note that the workers' Lamport timestamps stay small (L=4, 5, 9, 10) because, without the lock, they never exchange a single message.</p>
+<div class="page-break"></div>
+
+<h2>7. Event Ordering and Logs Showing Ordered Events</h2>
+<h3>7.1 The clock condition holds for every message</h3>
+<p><code>python event_order.py --check</code> pairs every logged <code>SEND</code> with its <code>RECV</code> (matched by <code>req_id</code>, sender, receiver and message type) and checks <code>L(receive) &gt; L(send)</code>:</p>
+<pre class="log-trace"><code>processes: 15  events: 819  messages paired: 246
+PASS: 246/246 messages have receive L &gt; send L (1 unpaired line(s) skipped: a peer crashed mid-message, or P2P peer aliases)
+</code></pre>
+<p>This is the whole recorded run (every process, including both lives of meta3). The one unpaired line is edge2's <code>LOCK_REQUEST</code> that meta3 received just before it was killed: meta3 logged the receive, but never replied, and edge2 logged a failure instead of a reply (Section 8.1).</p>
+<h3>7.2 Mutual exclusion in steady state, in Lamport order</h3>
+<p>Merged from five logs (<code>python event_order.py --grep "^(GRANT|QUEUE|WANT|ENTER|WRITE|RELEASE)"</code>):</p>
+<pre class="log-trace"><code>L=361   23:51:04.944 meta3        GRANT   trending -&gt; edge2 (request L=340) token=[1, 4] lease=4s; still waiting=[edge1@L351]
+L=362   23:51:05.100 edge3        WANT    lock on trending (this L = my request timestamp)
+L=364   23:51:04.945 edge2        ENTER   critical section on trending token=[1, 4]
+L=365   23:51:05.101 meta3        QUEUE   edge3 wants trending (request L=362); holder=edge2 queue=[edge1@L351, edge3@L362]
+L=366   23:51:05.345 edge2        WRITE   v001 total 3-&gt;4 version=4 token=[1, 4]
+L=370   23:51:05.348 meta3        RELEASE edge2 released trending (token [1, 4]); waiting=[edge1@L351, edge3@L362]
+L=372   23:51:05.348 meta3        GRANT   trending -&gt; edge1 (request L=351) token=[1, 5] lease=4s; still waiting=[edge3@L362]
+L=375   23:51:05.349 edge1        ENTER   critical section on trending token=[1, 5]
+L=376   23:51:05.533 meta3        QUEUE   edge2 wants trending (request L=373); holder=edge1 queue=[edge3@L362, edge2@L373]
+L=377   23:51:05.750 edge1        WRITE   v004 total 4-&gt;5 version=5 token=[1, 5]
+L=381   23:51:05.752 meta3        RELEASE edge1 released trending (token [1, 5]); waiting=[edge3@L362, edge2@L373]
+L=383   23:51:05.752 meta3        GRANT   trending -&gt; edge3 (request L=362) token=[1, 6] lease=4s; still waiting=[edge2@L373]
+</code></pre>
+<p>Every <code>ENTER ... WRITE</code> pair sits between a <code>GRANT</code> and the matching <code>RELEASE</code>, never overlapping another. The causal chain is visible in the timestamps: <code>WRITE (366) &lt; RELEASE (370) &lt; GRANT (372) &lt; ENTER (375)</code>, because the release message carries edge2's clock to the coordinator and the grant carries the coordinator's clock to edge1. The queue is always sorted by request timestamp (<code>[edge1@L351, edge3@L362]</code>, then <code>[edge3@L362, edge2@L373]</code>).</p>
+<p>The ledger's own write history is also checked: all 18 writes in the locked run have strictly increasing Lamport timestamps (L=333 ... L=580), and the fencing tokens always increase (<code>[1, 1] ... [2, 12]</code>), including across the coordinator crash.</p>
+<div class="page-break"></div>
+
+<h2>8. Failure Tests Involving the Leader / Coordinator</h2>
+<h3>8.1 Coordinator crash during mutual exclusion</h3>
+<p><strong>Setup</strong> (<code>python run_all.py --mutex</code>, or Part 4 of <code>python milestone4_demo.py</code>): three edge workers make six locked updates each. After five updates, the leader and lock coordinator <strong>meta3 is killed</strong>. The Lamport-ordered timeline, from the same recorded run:</p>
+<pre class="log-trace"><code>L=383   23:51:05.752 meta3        GRANT   trending -&gt; edge3 (request L=362) token=[1, 6] lease=4s; still waiting=[edge2@L373]
+L=384   23:51:05.906 edge1        WANT    lock on trending (this L = my request timestamp)
+L=384   23:51:05.808 edge2        RETRY   no lock coordinator reachable; keeping request L=373
+L=386   23:51:05.753 edge3        ENTER   critical section on trending token=[1, 6]
+L=388   23:51:06.153 edge3        WRITE   v002 total 5-&gt;6 version=6 token=[1, 6]
+L=395   23:51:05.908 edge1        RETRY   no lock coordinator reachable; keeping request L=384
+L=395   23:51:05.984 meta1        NODE    leader meta3 is SUSPECTED DOWN
+L=396   23:51:05.984 meta1        ELECT   starting election (leader meta3 down); asking higher replicas ['meta2', 'meta3']
+L=400   23:51:05.986 meta2        ELECT   starting election (ELECTION from meta1); asking higher replicas ['meta3']
+L=417   23:51:05.989 meta2        LEADER  meta2 is now the leader (term 2, seq=4)
+L=418   23:51:05.989 meta2        MUTEX   now lock coordinator (term 2); waiting 4s grace so any lease from the old coordinator expires
+L=422   23:51:05.991 meta1        LEADER  meta2 is the leader (term 2, was None)
+L=423   23:51:05.990 gateway      NODE    meta3 is now SUSPECTED DOWN
+L=427   23:51:06.156 meta2        RELEASE ignored release of trending from edge3 (token [1, 6]): not the current holder here (lease expired or coordinator changed)
+L=430   23:51:06.257 edge3        WANT    lock on trending (this L = my request timestamp)
+L=433   23:51:06.258 meta2        QUEUE   edge3 wants trending (request L=430); holder=None queue=[edge3@L430]
+L=435   23:51:06.309 meta2        QUEUE   edge2 wants trending (request L=373); holder=None queue=[edge2@L373, edge3@L430]
+L=437   23:51:06.410 meta2        QUEUE   edge1 wants trending (request L=384); holder=None queue=[edge2@L373, edge1@L384, edge3@L430]
+L=448   23:51:09.989 meta2        GRANT   trending -&gt; edge2 (request L=373) token=[2, 1] lease=4s; still waiting=[edge1@L384, edge3@L430]
+L=451   23:51:09.990 edge2        ENTER   critical section on trending token=[2, 1]
+L=453   23:51:10.391 edge2        WRITE   v002 total 6-&gt;7 version=7 token=[2, 1]
+L=457   23:51:10.394 meta2        RELEASE edge2 released trending (token [2, 1]); waiting=[edge1@L384, edge3@L430]
+L=459   23:51:10.394 meta2        GRANT   trending -&gt; edge1 (request L=384) token=[2, 2] lease=4s; still waiting=[edge3@L430]
+</code></pre>
+<p>How edge2 noticed (all lines for its request <code>id=cf628b52</code>):</p>
+<pre class="log-trace"><code>L=374   23:51:05.532 edge2        SEND -&gt; peer=meta3    id=cf628b52 {&quot;type&quot;: &quot;LOCK_REQUEST&quot;, &quot;payload&quot;: {&quot;resource&quot;: &quot;trending&quot;, &quot;node&quot;: &quot;edge2&quot;, &quot;req_ts&quot;: 373}}
+L=375   23:51:05.532 meta3        RECV &lt;- peer=edge2    id=cf628b52 {&quot;type&quot;: &quot;LOCK_REQUEST&quot;, &quot;payload&quot;: {&quot;resource&quot;: &quot;trending&quot;, &quot;node&quot;: &quot;edge2&quot;, &quot;req_ts&quot;: 373}}
+L=375   23:51:05.806 edge2        FAIL xx peer=meta3    id=cf628b52 {&quot;type&quot;: &quot;LOCK_REQUEST&quot;, &quot;error&quot;: &quot;connection closed by peer&quot;}
+L=377   23:51:05.806 meta2        RECV &lt;- peer=edge2    id=cf628b52 {&quot;type&quot;: &quot;LOCK_REQUEST&quot;, &quot;payload&quot;: {&quot;resource&quot;: &quot;trending&quot;, &quot;node&quot;: &quot;edge2&quot;, &quot;req_ts&quot;: 373}}
+L=378   23:51:05.806 meta2        SEND -&gt; peer=edge2    id=cf628b52 {&quot;status&quot;: &quot;error&quot;, &quot;data&quot;: {&quot;error&quot;: &quot;not leader&quot;, &quot;leader&quot;: &quot;meta3&quot;}}
+L=381   23:51:05.807 meta1        RECV &lt;- peer=edge2    id=cf628b52 {&quot;type&quot;: &quot;LOCK_REQUEST&quot;, &quot;payload&quot;: {&quot;resource&quot;: &quot;trending&quot;, &quot;node&quot;: &quot;edge2&quot;, &quot;req_ts&quot;: 373}}
+L=382   23:51:05.807 meta1        SEND -&gt; peer=edge2    id=cf628b52 {&quot;status&quot;: &quot;error&quot;, &quot;data&quot;: {&quot;error&quot;: &quot;not leader&quot;, &quot;leader&quot;: &quot;meta3&quot;}}
+</code></pre>
+<p>edge2's request was waiting inside meta3 when meta3 died, so the open connection closed immediately. edge2 tried the other replicas within a millisecond; they had not yet noticed the crash and still pointed at meta3, so edge2 logged <code>RETRY</code> and kept asking.</p>
+<p><strong>What the log shows:</strong></p>
+<ol>
+<li><strong>The crash.</strong> meta3 is killed between 23:51:05.752 (its last grant, token <code>[1, 6]</code> to edge3) and 23:51:05.806 (edge2's waiting connection closes). edge2, waiting with request L=373, and edge1, which asks a moment later, cannot reach any coordinator (<code>RETRY</code>).</li>
+<li><strong>The holder finishes safely.</strong> edge3 already held a valid lease, so it completes its write (<code>v002 total 5-&gt;6</code>, L=388) inside the lease. Its release goes to the new leader, which correctly ignores it (L=427).</li>
+<li><strong>Election.</strong> meta1's heartbeat to meta3 fails about 0.2 s after the crash (L=395). The Bully election runs and <strong>meta2 wins term 2</strong> within 5 ms (L=417). It becomes the lock coordinator and starts the <strong>4 s grace period</strong> (L=418).</li>
+<li><strong>Requests keep their place.</strong> edge2 and edge1 re-send their requests with their <em>original</em> timestamps (L=373 and L=384).</li>
+<li><strong>Lamport order beats arrival order.</strong> At meta2 the requests <strong>arrived</strong> as edge3 (L=430), edge2 (L=373), edge1 (L=384). They were <strong>granted</strong> as edge2, edge1, edge3: sorted by request timestamp.</li>
+<li><strong>Grace period.</strong> meta2's first grant is at 23:51:09.989, exactly 4.0 s after it took over, so edge3's old lease (granted at 05.752) had expired well before anyone else could enter.</li>
+<li><strong>Fencing tokens keep increasing</strong> across the change of coordinator: <code>[1, 6]</code> then <code>[2, 1]</code>, <code>[2, 2]</code>, ...</li>
+</ol>
+<p><strong>Result after all workers finished</strong> (<code>python verify_mutex.py</code>):</p>
+<pre class="log-trace"><code>  workers:                       edge1, edge2, edge3
+  updates committed (audit):     18   aborted: 0
+  ledger total_plays:            18   -&gt; lost updates: 0
+  overlapping critical sections: 0
+  write history Lamport order:   strictly increasing over 18 write(s) (L=333 ... L=580)
+  fencing tokens:                always increasing ([1, 1] ... [2, 12])
+  per title:                     {'v001': 5, 'v002': 4, 'v003': 4, 'v004': 5}
+  RESULT: PASS: mutual exclusion held, no update was lost
+</code></pre>
+<p>Compared with the unprotected run in Section 6.1 (15 committed, 5 kept, 10 overlaps), the same workload with mutual exclusion kept every update, <strong>even though the coordinator crashed in the middle</strong>.</p>
+<h3>8.2 The old leader returns (leader replacement)</h3>
+<p>meta3 is restarted. It outranks meta2, so it wins a new election with <strong>term 3</strong>, and meta2 steps down as coordinator. As a <em>new</em> coordinator, meta3 waits out the grace period before its first grant:</p>
+<pre class="log-trace"><code>L=637   23:51:19.104 meta3        ELECT   starting election (startup); asking higher replicas []
+L=646   23:51:19.109 meta3        LEADER  meta3 is now the leader (term 3, seq=4)
+L=647   23:51:19.109 meta3        MUTEX   now lock coordinator (term 3); waiting 4s grace so any lease from the old coordinator expires
+L=651   23:51:19.110 meta1        LEADER  meta3 is the leader (term 3, was meta2)
+L=652   23:51:19.110 meta2        MUTEX   no longer lock coordinator; meta3 takes over
+L=653   23:51:19.110 meta2        LEADER  meta3 is the leader (term 3, was meta2)
+L=690   23:51:23.109 meta3        GRANT   trending -&gt; edge1 (request L=2) token=[3, 1] lease=4s; still waiting=[edge2@L2]
+L=701   23:51:23.514 meta3        GRANT   trending -&gt; edge2 (request L=2) token=[3, 2] lease=4s; still waiting=[]
+</code></pre>
+<p>(edge1 and edge2 are new worker processes here, so both request at L=2; the tie is broken by name.) After four more updates the verifier still reports <code>22 committed, 22 in the ledger, 0 overlaps, fencing tokens [1, 1] ... [3, 4]</code>.</p>
+<h3>8.3 Lock holder crash (lease expiry)</h3>
+<p>A separate run: edge3 is started with <code>--crash-in-cs 2</code>, so it exits while holding the lock and never releases it. The coordinator stays up:</p>
+<pre class="log-trace"><code>L=375   23:52:32.504 meta3        GRANT   trending -&gt; edge3 (request L=357) token=[1, 3] lease=4s; still waiting=[]
+L=378   23:52:32.505 edge3        ENTER   critical section on trending token=[1, 3]
+L=379   23:52:32.699 meta3        QUEUE   edge1 wants trending (request L=376); holder=edge3 queue=[edge1@L376]
+L=380   23:52:32.505 edge3        CRASH   simulated crash inside the critical section, holding token=[1, 3]
+L=397   23:52:36.504 meta3        LEASE   edge3's lease on trending expired (token [1, 3]); taking the lock back
+L=398   23:52:36.504 meta3        GRANT   trending -&gt; edge1 (request L=376) token=[1, 4] lease=4s; still waiting=[]
+L=401   23:52:36.505 edge1        ENTER   critical section on trending token=[1, 4]
+</code></pre>
+<p>Exactly 4 s after the grant, the coordinator reclaims the lock and edge1 continues. The verifier reports <code>5 committed, 5 in the ledger, 0 overlaps</code>.</p>
+<h2>9. How to Run</h2>
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>What it shows</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>python milestone4_demo.py --pause</code></td>
+<td>Guided demo for the video (starts its own cluster). Parts 1 to 6: timestamps, election, race, mutual exclusion with coordinator crash, evidence, leader replacement</td>
+</tr>
+<tr>
+<td><code>python run_all.py --mutex</code></td>
+<td>Same scenario as a non-interactive test, alongside the earlier tests (<code>--all</code> runs everything)</td>
+</tr>
+<tr>
+<td><code>python worker.py --name edge1 [--no-lock] [--crash-in-cs K]</code></td>
+<td>One edge worker, with the cluster running (<code>run_all.py --keep</code>)</td>
+</tr>
+<tr>
+<td><code>python verify_mutex.py</code> / <code>--reset</code></td>
+<td>Check (or reset) the shared ledger and its audit trail</td>
+</tr>
+<tr>
+<td><code>python event_order.py</code></td>
+<td>Merged Lamport-ordered timeline of every log. Options: <code>--check</code> (clock condition), <code>--id REQ</code>, <code>--grep REGEX</code>, <code>--tail N</code>, <code>--logs DIR</code></td>
+</tr>
+<tr>
+<td><code>python client.py trending</code></td>
+<td>Read the shared ledger through the gateway</td>
+</tr>
+</tbody>
+</table>
+<h2>10. Known Limitations</h2>
+<ul>
+<li><strong>Leases assume bounded delays and similar clock rates</strong> (the partially synchronous model from Section 4.2 of the design). A holder that pauses longer than its safety margin between its lease check and its write could still write late. The ledger's fencing token and version check catch most of these cases, but a real system would have the <em>storage service</em> reject stale tokens atomically.</li>
+<li><strong>Lock state is not replicated.</strong> A new coordinator rebuilds its queue from re-sent requests and must wait one lease (4 s) before granting. Replicating grants to followers would remove that pause.</li>
+<li><strong>No majority quorum</strong> (same as Milestone 2): a network partition could create two leaders, and so two coordinators. Partitions remain out of scope.</li>
+<li><strong>Lamport clocks cannot detect concurrency</strong> (Section 3.4). Vector clocks would, at the cost of larger messages and fixed membership.</li>
+<li><strong>Clocks restart at 0 when a process restarts.</strong> This is safe because the first message it receives moves its clock past every causally earlier event. Leadership terms, which must never go backwards, are saved on disk.</li>
+</ul>
+
+</body>
+</html>

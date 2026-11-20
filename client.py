@@ -3,6 +3,7 @@
 #   python client.py [--user alice] search <text>
 #   python client.py [--user alice] play <video_id> [--seed SECONDS] [--corrupt]
 #   python client.py [--user alice] listen [--for SECONDS]
+#   python client.py [--user alice] trending
 #   python client.py [--user alice] demo
 #
 # play --seed N   after watching, stay online N seconds and share cached chunks with other viewers
@@ -62,6 +63,19 @@ def search(query):
               ", ".join(t["title"] for t in titles))
     else:
         print(f"  [{USER}] search failed: {resp['data']['error'] if resp else 'gateway unavailable'}")
+
+# Milestone 4: the shared Trending ledger that the edge workers update under the distributed lock
+def trending():
+    resp = call("TRENDING")
+    if resp and resp["status"] == "ok":
+        d = resp["data"]
+        print(f"  [{USER}] trending now ({d['total_plays']} plays recorded, ledger version "
+              f"{d['version']}, last fencing token {d['fence']}):")
+        for i, t in enumerate(d["top"], 1):
+            print(f"  {i}. {t['title']:<20} {t['plays']} play(s)")
+    else:
+        print(f"  [{USER}] trending failed: {resp['data']['error'] if resp else 'gateway unavailable'}")
+
 
 # MILESTONE 3: RING OVERLAY
 def get_overlay_members():
@@ -454,6 +468,7 @@ def main():
     
     li = sub.add_parser("listen")
     li.add_argument("--for", dest="duration", type=float, default=None, help="seconds (default: forever)")
+    sub.add_parser("trending")
     sub.add_parser("demo")
     args = ap.parse_args()
 
@@ -479,6 +494,8 @@ def main():
         )    
     elif cmd == "listen":
         listen(args.duration)
+    elif cmd == "trending":
+        trending()
     elif cmd == "demo":
         browse()
         search("sci-fi")

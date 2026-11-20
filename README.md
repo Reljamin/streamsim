@@ -34,6 +34,7 @@ Once the services are running, open another terminal to use the client:
     python client.py --user carol play v002             # gets chunks from bob
     python client.py --user carol listen                # print notifications as they arrive
     python ingest.py v005 "Neon Tide" sci-fi 2026       # upload a new title (triggers a NEW RELEASE)
+    python client.py trending                           # the shared Trending ledger (Milestone 4)
 
 ## Test Cases
 
@@ -93,6 +94,8 @@ Expected result:
 
     python run_all.py --all
 
+(Includes Test 7 below.)
+
 ### Test 6: Manual Client Requests
 
 Run:
@@ -105,6 +108,20 @@ The message exchanges can also be viewed in:
 
     logs/
 
+### Test 7: Mutual Exclusion + Coordinator Failure (Milestone 4)
+
+Run:
+
+    python run_all.py --mutex
+
+Expected result:
+
+- Three edge workers update the shared Trending ledger **without** the lock: `CONFLICT` lines, and `verify_mutex.py` reports lost updates (e.g. 15 committed, 5 kept) and `RESULT: FAIL`.
+- The same workload **with** the lock: every update is granted by the leader in Lamport order.
+- The leader (`meta3`) is killed mid-run. `meta2` wins the election (term 2), waits a 4 s grace period, and grants the waiting requests in their original Lamport order. `verify_mutex.py` reports 0 lost updates, 0 overlaps, `RESULT: PASS`.
+- `meta3` restarts and takes over again (term 3).
+- `event_order.py --check` reports every message with receive L > send L.
+
 ## Processes
 | File | Port | Role |
 |---|---|---|
@@ -115,9 +132,10 @@ The message exchanges can also be viewed in:
 | `tracker.py` | 7400 | P2P tracker: which peer has which chunk |
 | `recommender.py` | (none) | Subscribes to `plays` and `new-releases`; publishes `recs.<user>` |
 | `ingest.py` | (none) | Uploads videos (chunks, then metadata leader, then `new-releases`) |
-| `client.py` | random port when seeding | Viewer: browse/search/play/listen; also a P2P peer |
+| `client.py` | random port when seeding | Viewer: browse/search/play/listen/trending; also a P2P peer |
+| `worker.py --name edgeN` | (none) | Milestone 4 edge worker: updates the shared Trending ledger under the distributed lock |
 
-Shared code lives in `common.py` (marshalling, request-reply, multicast, pub-sub subscribe, logging) and `config.py` (addresses, replication factor, timeouts).
+Shared code lives in `common.py` (Lamport clock, marshalling, request-reply, multicast, pub-sub subscribe, logging), `ledger.py` (the shared Trending ledger) and `config.py` (addresses, replication factor, timeouts, lock lease).
 
 Output:
 - `logs/<process>.log` holds timestamped message logs.
@@ -230,3 +248,66 @@ Milestone 3 introduces optional overlay functionality.
 All existing Milestone 1 and 2 commands remain available,
 including normal playback, P2P sharing, leader election,
 and storage-node failure recovery.
+
+
+---
+
+## Milestone 4: Coordination (Logical Clocks, Leader Election, Mutual Exclusion)
+
+### Overview
+
+- **Logical clocks.** Every process keeps a Lamport clock (`LamportClock` in `common.py`). Every request, reply and pub-sub push carries `"lamport": <n>`, and every log line shows `L=<n>`.
+- **Leader election.** The Bully election among `meta1 < meta2 < meta3` now numbers each leadership change with a **term** (saved on disk).
+- **Mutual exclusion.** Centralized algorithm: the elected leader is the **lock coordinator**. Requests are queued by Lamport request timestamp, grants carry a fencing token `[term, n]` and a 4 s lease, and a new coordinator waits one lease before its first grant.
+- **Shared resource.** `data/shared/trending.json`, the Trending Now play counts, updated by three edge workers with read-modify-write.
+- **Event ordering.** `event_order.py` merges every log into one timeline sorted by (Lamport time, process) and checks receive L > send L for every message.
+
+Full write-up: `REPORT_M4.md` (print-ready: `REPORT_M4.html`).
+
+### Running the Demonstration (for the video)
+
+Stop any running cluster first, then:
+
+    python milestone4_demo.py --pause
+
+It starts its own cluster quietly (all logs still go to `logs/`) and walks through six parts, waiting for ENTER before each one. Without `--pause` it runs straight through in about a minute. Recording notes: `M4_VIDEO_GUIDE.md`.
+
+### Manual Commands
+
+With `python run_all.py --keep` running in another terminal:
+
+    python verify_mutex.py --reset                       # empty the shared ledger
+    python worker.py --name edge1 --no-lock &            # three workers WITHOUT the lock
+    python worker.py --name edge2 --no-lock &
+    python worker.py --name edge3 --no-lock
+    python verify_mutex.py                               # lost updates, overlaps, RESULT: FAIL
+
+    python verify_mutex.py --reset
+    python worker.py --name edge1 &                      # three workers WITH the lock
+    python worker.py --name edge2 &
+    python worker.py --name edge3
+    python verify_mutex.py                               # RESULT: PASS
+
+    python worker.py --name edge3 --crash-in-cs 2        # crash while holding the lock (lease expiry)
+    python event_order.py --grep "^(GRANT|LEASE|LEADER)" # coordinator events in Lamport order
+    python event_order.py --check                        # clock condition on every message
+    python client.py trending                            # read the ledger through the gateway
+
+### New Message Types
+
+| Service | Types |
+|---|---|
+| Metadata leader (lock coordinator) | `LOCK_REQUEST {resource, node, req_ts}`, `LOCK_RELEASE {resource, node, token}`, `LOCK_STATUS` |
+| Gateway | `TRENDING` |
+
+### Logging
+
+Every line now has the Lamport time of its event, for example:
+
+    23:51:05.752 L=383  meta3    GRANT   trending -> edge3 (request L=362) token=[1, 6] lease=4s; still waiting=[edge2@L373]
+
+Important events: `ELECT`, `LEADER`, `MUTEX`, `QUEUE`, `GRANT`, `RELEASE`, `LEASE` (coordinator); `WANT`, `ENTER`, `WRITE`, `EXIT`, `RETRY`, `CONFLICT`, `ABORT` (workers).
+
+### Compatibility
+
+All Milestone 1 to 3 commands and tests still work (`run_all.py --all`, `milestone3_demo.py`). Tested on Python 3.9 and 3.13.

@@ -3,6 +3,7 @@
 #   python run_all.py --p2p            viewers share chunks with each other (incl. a malicious peer)
 #   python run_all.py --fail chunk2    kill a chunk node: failover, then re-replication
 #   python run_all.py --kill-leader    kill the metadata leader: Bully election, writes keep working
+#   python run_all.py --mutex          Milestone 4: shared ledger race, mutual exclusion, coordinator crash
 #   python run_all.py --all            all of the above (uses --fail chunk2)
 #   python run_all.py --keep           leave services running afterwards (Ctrl+C to stop)
 # Every run starts fresh: logs/ and data/ are deleted first.
@@ -21,11 +22,14 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--fail", choices=list(CHUNK_NODES), help="chunk node to kill mid-demo")
 ap.add_argument("--kill-leader", action="store_true", help="kill the metadata leader mid-demo")
 ap.add_argument("--p2p", action="store_true", help="run the peer-to-peer demo")
+ap.add_argument("--mutex", action="store_true",
+                help="Milestone 4: mutual exclusion on the shared ledger + coordinator failure")
 ap.add_argument("--all", action="store_true", help="run every demo")
 ap.add_argument("--keep", action="store_true", help="keep services running")
 args = ap.parse_args()
 if args.all:
     args.p2p, args.kill_leader, args.fail = True, True, args.fail or "chunk2"
+    args.mutex = True
 
 # If someone kills run_all itself, exit normally so the cleanup below still stops every service
 signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
@@ -170,6 +174,44 @@ try:
             print(f"  {old} is leader again and has {len(data['titles'])} titles "
                   f"(including Neon Tide, written while it was down)", flush=True)
         client("search", "neon")
+
+    # Milestone 4: logical clocks, leader-coordinated mutual exclusion, coordinator failure
+    if args.mutex:
+        import ledger
+        EDGES = ["edge1", "edge2", "edge3"]
+
+        def workers(names, *extra):
+            return [subprocess.Popen([py, "worker.py", "--name", n, *extra]) for n in names]
+
+        banner("M4 race: 3 edge workers update the shared Trending ledger WITHOUT the lock")
+        ledger.reset()
+        for p in workers(EDGES, "--updates", "5", "--no-lock"):
+            p.wait()
+        subprocess.run([py, "verify_mutex.py"])
+
+        coord = agreed_leader() or leader
+        banner(f"M4 mutual exclusion: same workload, each update first gets the lock from the "
+               f"elected leader {coord}")
+        ledger.reset()
+        ws = workers(EDGES, "--updates", "6")
+        wait_for(lambda: ledger.read()["version"] >= 5, 30, "the first locked updates")
+        banner(f"M4 failure test: killing the lock coordinator {coord} while workers hold or wait for the lock")
+        kill(coord)
+        for p in ws:
+            p.wait()
+        banner(f"M4: {agreed_leader()} won the election, took over as coordinator, every worker finished")
+        subprocess.run([py, "verify_mutex.py"])
+
+        banner(f"M4: restarting {coord}: it bullies its way back and coordinates the next updates (new term)")
+        start(coord, "metadata.py", "--name", coord)
+        wait_for(lambda: agreed_leader(expect_all=True) == coord, 20, f"{coord} to take over")
+        for p in workers(EDGES[:2], "--updates", "2"):
+            p.wait()
+        subprocess.run([py, "verify_mutex.py"])
+        client("trending")
+
+        banner("M4 event ordering: every logged message checked against Lamport's clock condition")
+        subprocess.run([py, "event_order.py", "--check"])
 
     if args.keep:
         print("\nServices running. Ctrl+C to stop.", flush=True)

@@ -1,11 +1,12 @@
 # Shared code: socket messaging + logging. Every process imports this.
 
 # Message format (one JSON object per line over TCP):
-#   request:  {"type": "SEARCH", "req_id": "ab12cd34", "sender": "client", "payload": {...}}
-#   response: {"req_id": "ab12cd34", "status": "ok" or "error", "data": {...}}
+#   request:  {"type": "SEARCH", "req_id": "ab12cd34", "sender": "client", "lamport": 17, "payload": {...}}
+#   response: {"req_id": "ab12cd34", "status": "ok" or "error", "lamport": 21, "data": {...}}
 
 # req_id stays the same as a request moves between services,
 # so you can grep one id to follow a request through every log file.
+# lamport is the sender's Lamport clock at the moment it sent the message (Milestone 4).
 
 import json
 import logging
@@ -22,6 +23,43 @@ from config import METADATA_REPLICAS, REQUEST_TIMEOUT, WRITE_RETRY_SECONDS
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 LOG_DIR = os.path.join(BASE_DIR, "logs")    # message logs go here
 DATA_DIR = os.path.join(BASE_DIR, "data")   # chunks + catalog go here
+
+
+# ---------- Logical clock (Milestone 4) ----------
+# Every process keeps ONE Lamport clock (CLOCK below). The rules:
+#   local event (e.g. "I won the election", "I entered the critical section"):  C = C + 1
+#   send a message:     C = C + 1, and the message carries "lamport": C
+#   receive a message:  C = max(C, message lamport) + 1
+# So if event a happened-before event b, then L(a) < L(b). Ties between processes are
+# broken by process name, which gives one total order that every process agrees on.
+
+class LamportClock:
+    def __init__(self):
+        self._value = 0
+        self._lock = threading.Lock()  # handler threads tick concurrently
+
+    @property
+    def value(self):
+        return self._value
+
+    def tick(self):
+        """Local or send event. Returns the event's timestamp."""
+        with self._lock:
+            self._value += 1
+            return self._value
+
+    def update(self, received):
+        """Receive event: jump past the sender's timestamp. Returns the event's timestamp."""
+        try:
+            t = int(received)
+        except (TypeError, ValueError):
+            t = 0  # message from an older version without a timestamp
+        with self._lock:
+            self._value = max(self._value, t) + 1
+            return self._value
+
+
+CLOCK = LamportClock()  # this process's clock (one per process, because each process imports common once)
 
 # ---------- Marshalling ----------
 # Marshal: Python dict -> bytes on the wire (JSON text + "\n" so the reader knows where it ends).
@@ -43,16 +81,32 @@ def new_id():
     return uuid.uuid4().hex[:8]
 
 
+# Every log line shows the Lamport time "L=<n>" of the event it records.
+# Lines written with log_msg()/log_event() carry their exact event timestamp; any other
+# line shows the clock's current value.
+class _LamportFilter(logging.Filter):
+    def filter(self, record):
+        if not hasattr(record, "lamport"):
+            record.lamport = CLOCK.value
+        return True
+
+
 # Logger that prints to the terminal AND writes to logs/<name>.log
+# Set STREAMSIM_QUIET=1 to write only to the log file (the Milestone 4 demo uses this
+# so the terminal shows a readable summary instead of every message).
 def get_logger(name):
     os.makedirs(LOG_DIR, exist_ok=True)
     logger = logging.getLogger(name)
     if logger.handlers:  # already set up
         return logger
     logger.setLevel(logging.INFO)
-    fmt = logging.Formatter("%(asctime)s.%(msecs)03d %(name)-8s %(message)s", "%H:%M:%S")
-    for h in (logging.StreamHandler(sys.stdout),
-              logging.FileHandler(os.path.join(LOG_DIR, f"{name}.log"), mode="a")):
+    logger.addFilter(_LamportFilter())
+    fmt = logging.Formatter("%(asctime)s.%(msecs)03d L=%(lamport)-4s %(name)-8s %(message)s",
+                            "%H:%M:%S")
+    handlers = [logging.FileHandler(os.path.join(LOG_DIR, f"{name}.log"), mode="a")]
+    if not os.environ.get("STREAMSIM_QUIET"):
+        handlers.insert(0, logging.StreamHandler(sys.stdout))
+    for h in handlers:
         h.setFormatter(fmt)
         logger.addHandler(h)
     return logger
@@ -78,9 +132,18 @@ def _brief(obj):
 
 
 # Writes one log line for a message
-# direction is "SEND ->", "RECV <-", or "FAIL xx"
-def log_msg(logger, direction, peer, req_id, **fields):
-    logger.info(f"{direction:<7} peer={peer:<8} id={req_id} " + json.dumps(_brief(fields)))
+# direction is "SEND ->", "RECV <-", or "FAIL xx"; ts is the Lamport time of that event
+def log_msg(logger, direction, peer, req_id, ts=None, **fields):
+    extra = {"lamport": ts} if ts is not None else None
+    logger.info(f"{direction:<7} peer={peer:<8} id={req_id} " + json.dumps(_brief(fields)), extra=extra)
+
+
+# Records a local event (election won, lock granted, critical section entered, ...).
+# It ticks the Lamport clock, so the event gets its own timestamp. Returns that timestamp.
+def log_event(logger, tag, text):
+    ts = CLOCK.tick()
+    logger.info(f"{tag:<7} {text}", extra={"lamport": ts})
+    return ts
 
 
 # Client side: connect to a service, send one request, wait for one response.
@@ -89,9 +152,11 @@ def log_msg(logger, direction, peer, req_id, **fields):
 def send_request(logger, sender, peer_name, addr, msg_type, payload=None,
                  req_id=None, timeout=REQUEST_TIMEOUT, quiet=False):
     req_id = req_id or new_id()  # new id unless we're forwarding one
-    msg = {"type": msg_type, "req_id": req_id, "sender": sender, "payload": payload or {}}
+    ts = CLOCK.tick()            # send event: the message carries this timestamp
+    msg = {"type": msg_type, "req_id": req_id, "sender": sender, "lamport": ts,
+           "payload": payload or {}}
     if not quiet:
-        log_msg(logger, "SEND ->", peer_name, req_id, type=msg_type, payload=msg["payload"])
+        log_msg(logger, "SEND ->", peer_name, req_id, ts=ts, type=msg_type, payload=msg["payload"])
     try:
         with socket.create_connection(addr, timeout=timeout) as sock:
             sock.sendall(marshal(msg))
@@ -101,10 +166,12 @@ def send_request(logger, sender, peer_name, addr, msg_type, payload=None,
             resp = unmarshal(line)
     except (OSError, ValueError) as e:  # refused, reset, timeout, or bad JSON
         if not quiet:
-            log_msg(logger, "FAIL xx", peer_name, req_id, type=msg_type, error=str(e))
+            log_msg(logger, "FAIL xx", peer_name, req_id, ts=CLOCK.tick(), type=msg_type, error=str(e))
         return None
+    rts = CLOCK.update(resp.get("lamport"))  # receive event
     if not quiet:
-        log_msg(logger, "RECV <-", peer_name, req_id, status=resp["status"], data=resp.get("data"))
+        log_msg(logger, "RECV <-", peer_name, req_id, ts=rts, status=resp["status"],
+                data=resp.get("data"))
     return resp
 
 # Send the same message to every member of a group at once (one thread per member)
@@ -114,7 +181,7 @@ def multicast(logger, sender, group, msg_type, payload=None, req_id=None,
               timeout=REQUEST_TIMEOUT, quiet=False):
     req_id = req_id or new_id()
     if not quiet:
-        logger.info(f"MCAST   group={list(group)} id={req_id} type={msg_type}")
+        log_event(logger, "MCAST", f"group={list(group)} id={req_id} type={msg_type}")
     results = {}
 
     def one(name, addr):
@@ -128,7 +195,7 @@ def multicast(logger, sender, group, msg_type, payload=None, req_id=None,
         t.join()
     if not quiet:
         ok = [n for n, r in results.items() if r and r["status"] == "ok"]
-        logger.info(f"MCAST   id={req_id} delivered to {len(ok)}/{len(group)} {ok}")
+        log_event(logger, "MCAST", f"id={req_id} delivered to {len(ok)}/{len(group)} {ok}")
     return results
 
 
@@ -145,10 +212,13 @@ _meta_lock = threading.Lock()
 #   "leader": <hint>}, so we follow the hint. If no leader is reachable (an election is
 #   running), we back off and retry until WRITE_RETRY_SECONDS have passed.
 # down = replicas we already suspect are down; they're tried last.
-def call_metadata(logger, sender, msg_type, payload=None, req_id=None, write=False, down=()):
+# timeout = per-request wait (lock requests wait longer, see worker.py).
+# retry_for = how long a write keeps retrying while no leader is reachable.
+def call_metadata(logger, sender, msg_type, payload=None, req_id=None, write=False, down=(),
+                  timeout=REQUEST_TIMEOUT, retry_for=WRITE_RETRY_SECONDS):
     req_id = req_id or new_id()
     names = list(METADATA_REPLICAS)
-    deadline = time.time() + WRITE_RETRY_SECONDS
+    deadline = time.time() + retry_for
     backoff = 0.25
     while True:
         if write:
@@ -168,7 +238,8 @@ def call_metadata(logger, sender, msg_type, payload=None, req_id=None, write=Fal
             if n in tried:
                 continue
             tried.add(n)
-            resp = send_request(logger, sender, n, METADATA_REPLICAS[n], msg_type, payload, req_id)
+            resp = send_request(logger, sender, n, METADATA_REPLICAS[n], msg_type, payload, req_id,
+                                timeout=timeout)
             if resp is None:
                 continue
             if resp["status"] == "error" and resp["data"].get("error") == "not leader":
@@ -195,18 +266,21 @@ def call_metadata(logger, sender, msg_type, payload=None, req_id=None, write=Fal
 def subscribe(logger, sender, addr, topics, on_message, duration=None, replay=False):
     req_id = new_id()
     payload = {"topics": topics, "subscriber": sender, "replay": replay}
-    log_msg(logger, "SEND ->", "broker", req_id, type="SUBSCRIBE", payload=payload)
+    ts = CLOCK.tick()
+    log_msg(logger, "SEND ->", "broker", req_id, ts=ts, type="SUBSCRIBE", payload=payload)
     sock = None
     try:
         sock = socket.create_connection(addr, timeout=REQUEST_TIMEOUT)
         sock.sendall(marshal({"type": "SUBSCRIBE", "req_id": req_id, "sender": sender,
-                              "payload": payload}))
+                              "lamport": ts, "payload": payload}))
         f = sock.makefile("rb")
         line = f.readline()
         if not line:
             raise ConnectionError("connection closed by broker")
         resp = unmarshal(line)
-        log_msg(logger, "RECV <-", "broker", req_id, status=resp["status"], data=resp.get("data"))
+        rts = CLOCK.update(resp.get("lamport"))
+        log_msg(logger, "RECV <-", "broker", req_id, ts=rts, status=resp["status"],
+                data=resp.get("data"))
         if resp["status"] != "ok":
             return False
 
@@ -226,14 +300,16 @@ def subscribe(logger, sender, addr, topics, on_message, duration=None, replay=Fa
             if not line:
                 raise ConnectionError("broker closed the connection")
             note = unmarshal(line)
-            log_msg(logger, "RECV <-", "broker", note.get("req_id", "?"), type=note.get("type"),
-                    topic=note.get("topic"), msg_id=note.get("msg_id"), message=note.get("payload"))
+            nts = CLOCK.update(note.get("lamport"))  # each pushed NOTIFY is a receive event
+            log_msg(logger, "RECV <-", "broker", note.get("req_id", "?"), ts=nts,
+                    type=note.get("type"), topic=note.get("topic"), msg_id=note.get("msg_id"),
+                    message=note.get("payload"))
             try:
                 on_message(note)
             except Exception as e:  # a bad notification shouldn't kill the subscriber
                 logger.info(f"ERROR   handling notification: {type(e).__name__}: {e}")
     except (OSError, ValueError) as e:
-        log_msg(logger, "FAIL xx", "broker", req_id, type="SUBSCRIBE", error=str(e))
+        log_msg(logger, "FAIL xx", "broker", req_id, ts=CLOCK.tick(), type="SUBSCRIBE", error=str(e))
         return False
     finally:
         if sock:
@@ -251,9 +327,11 @@ class _Handler(socketserver.StreamRequestHandler):
             return
         msg = json.loads(line)
         req_id, sender, mtype = msg.get("req_id", "?"), msg.get("sender", "?"), msg.get("type")
+        rts = CLOCK.update(msg.get("lamport"))  # receive event (heartbeats count too, just unlogged)
         quiet = mtype == "HEALTH"  # don't log heartbeats
         if not quiet:
-            log_msg(srv.logger, "RECV <-", sender, req_id, type=mtype, payload=msg.get("payload"))
+            log_msg(srv.logger, "RECV <-", sender, req_id, ts=rts, type=mtype,
+                    payload=msg.get("payload"))
         stream_fn = None
         try:
             res = srv.route(mtype, msg.get("payload") or {}, req_id)
@@ -263,11 +341,16 @@ class _Handler(socketserver.StreamRequestHandler):
                 status, data = res
         except Exception as e:  # a bad request shouldn't crash the whole server
             status, data = "error", {"error": f"{type(e).__name__}: {e}"}
+        sts = CLOCK.tick()  # send event for the reply
         if not quiet:
-            log_msg(srv.logger, "SEND ->", sender, req_id, status=status, data=data)
-        reply = {"req_id": req_id, "status": status, "data": data}
-        self.wfile.write((json.dumps(reply) + "\n").encode())
-        self.wfile.flush()
+            log_msg(srv.logger, "SEND ->", sender, req_id, ts=sts, status=status, data=data)
+        reply = {"req_id": req_id, "status": status, "lamport": sts, "data": data}
+        try:
+            self.wfile.write(marshal(reply))
+            self.wfile.flush()
+        except OSError as e:  # the requester went away while we were working on its request
+            log_msg(srv.logger, "FAIL xx", sender, req_id, ts=CLOCK.tick(), type="REPLY", error=str(e))
+            return
         if stream_fn and status == "ok":
             stream_fn(self.rfile, self.wfile)
 

@@ -22,6 +22,7 @@ def main():
         "type": "SEARCH",
         "req_id": "a4f10c82",
         "sender": "client-alice",
+        "lamport": 42,  # Milestone 4: sender's Lamport clock when it sent this message
         "payload": {
             "query": "sci-fi"
         }
@@ -68,6 +69,7 @@ def main():
         "type": "PUT_CHUNK",
         "req_id": "c92e104f",
         "sender": "ingest",
+        "lamport": 57,  # Milestone 4: sender's Lamport clock when it sent this message
         "payload": {
             "chunk_id": "v001-c0",
             "data": b64_string,

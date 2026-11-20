@@ -10,7 +10,7 @@
 import collections
 import threading
 
-from common import log_msg, make_server, marshal
+from common import CLOCK, log_msg, make_server, marshal
 from config import BACKLOG_SIZE, BROKER
 
 NAME = "broker"
@@ -38,16 +38,19 @@ def remove(sub):
 
 
 # Push one message to one subscriber. Returns True if it was written to the socket.
+# Each push is its own send event, so it gets a fresh Lamport timestamp.
 def deliver(log, sub, note):
+    ts = CLOCK.tick()
+    out = dict(note, lamport=ts)
     try:
         with sub.lock:
-            sub.wfile.write(marshal(note))
+            sub.wfile.write(marshal(out))
             sub.wfile.flush()
     except OSError as e:  # subscriber went away: drop it
-        log_msg(log, "FAIL xx", sub.name, note["req_id"], type="NOTIFY", error=str(e))
+        log_msg(log, "FAIL xx", sub.name, note["req_id"], ts=CLOCK.tick(), type="NOTIFY", error=str(e))
         remove(sub)
         return False
-    log_msg(log, "SEND ->", sub.name, note["req_id"], type="NOTIFY", topic=note["topic"],
+    log_msg(log, "SEND ->", sub.name, note["req_id"], ts=ts, type="NOTIFY", topic=note["topic"],
             msg_id=note["msg_id"], message=note["payload"])
     return True
 
